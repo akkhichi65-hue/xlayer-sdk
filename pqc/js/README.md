@@ -49,7 +49,7 @@ Rust SDK (`sign(secretKey, msg)`), not noble's (`sign(msg, secretKey)`).
 | `signDeterministic(secretKey, msg32)` | pure `slh-sign`, empty context, deterministic (`opt_rand = pk_seed`) | `sign_deterministic` |
 | `verify(publicKey, msg32, sig) -> boolean` | pure `slh-verify`, empty context | `verify_bytes` |
 | `encodeVerifyInput(publicKey, msg, sig)` | 7920-byte precompile calldata | `encode_verify_input` |
-| `decodeVerifyInput(input)` / `verifyInput(input)` | split / locally verify calldata | `decode_verify_input` / `verify_input` |
+| `decodeVerifyInput(input)` / `verifyInput(input)` | split (into copies) / locally verify calldata | `decode_verify_input` / `verify_input` |
 | `encodeOutput(bool)` / `decodeOutput(bytes \| hex)` | 32-byte result word; `decodeOutput` also takes the `eth_call` hex `result` | `encode_output` / `decode_output` |
 | `ethCallRequest(input) -> { to, data }` | `eth_call` transaction object for the precompile | — |
 | `toHex(bytes)` / `fromHex(hex, expectedLen?)` | `0x`-prefixed hex helpers | `to_hex` / `from_hex` |
@@ -70,6 +70,10 @@ Security notes:
 - Hedged signing is the default (FIPS 205 recommends it). Use
   `signDeterministic` for tests and reproducible output. Both verify the same
   way on chain.
+- The SDK never modifies the caller's byte arrays, including a Node.js
+  `Buffer` (whose `slice` returns a shared view) or a view into a larger
+  buffer. `getPublicKey` and `decodeVerifyInput` return copies, so later
+  changes to the signing key or the calldata do not affect them.
 - The SDK zeroes its own temporary copies of seeds and randomness. JS cannot
   guarantee memory wiping; call `secretKey.fill(0)` when you no longer need a key.
 - Never hardcode or commit seeds or signing keys. Load the 48-byte seed (or
@@ -158,7 +162,7 @@ Rust SDK (`sign(secretKey, msg)`), not noble's (`sign(msg, secretKey)`).
 | `signDeterministic(secretKey, msg)` | pure `ML-DSA.Sign`, empty context, deterministic (`rnd = 0^32`) | `sign_deterministic` |
 | `verify(publicKey, msg, sig) -> boolean` | pure `ML-DSA.Verify`, empty context | `verify_bytes` |
 | `encodeVerifyInput(publicKey, sig, msg)` | `5261 + msg.length`-byte precompile calldata | `encode_verify_input` |
-| `decodeVerifyInput(input)` / `verifyInput(input)` | split / locally verify calldata | `decode_verify_input` / `verify_input` |
+| `decodeVerifyInput(input)` / `verifyInput(input)` | split (into copies) / locally verify calldata | `decode_verify_input` / `verify_input` |
 | `estimateGas(msgLen)` | precompile gas (not final) | `estimate_gas` |
 | `encodeOutput(bool)` / `decodeOutput(bytes \| hex)` | 32-byte result word; `decodeOutput` also takes the `eth_call` hex `result` | `encode_output` / `decode_output` |
 | `ethCallRequest(input) -> { to, data }` | `eth_call` transaction object for the precompile | — |
@@ -186,6 +190,12 @@ Security notes:
   itself is about 12 ms).
 - Hedged signing is the default (FIPS 204 recommends it). Use
   `signDeterministic` for tests and reproducible output.
+- `sign` and `signDeterministic` verify every signature under the key's public
+  key before returning it. A key corrupted in a way the check above cannot see
+  (for example in `t0`), or a fault during signing, throws
+  `INCONSISTENT_SIGNING_KEY` instead of returning a signature that fails on
+  chain. This adds one verification (a few ms) per signature.
+- `decodeVerifyInput` returns copies, also for a Node.js `Buffer` input.
 - The SDK zeroes its own copies of seeds and randomness. JS cannot guarantee
   memory wiping; call `secretKey.fill(0)` when you no longer need a key.
 - Never hardcode or commit seeds or signing keys. Store the 32-byte seed in a

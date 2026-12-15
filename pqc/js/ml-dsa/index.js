@@ -165,7 +165,8 @@ export function getPublicKey(secretKey) {
  * Signs a message of any length with pure FIPS 204 `ML-DSA.Sign`, an empty
  * context string and the hedged variant (`rnd` drawn from the platform
  * CSPRNG). Signatures differ between calls but all verify. Matches the Rust
- * SDK's `sign`.
+ * SDK's `sign`. Every signature is verified under the key's public key before
+ * it is returned.
  * The argument order follows the Rust SDK (`sign(sk, msg)`), not noble's
  * `sign(msg, sk)`.
  * @param {Uint8Array} secretKey 4032-byte signing key
@@ -174,30 +175,54 @@ export function getPublicKey(secretKey) {
  * @throws {MlDsaError} `INVALID_TYPE`, `INVALID_LENGTH` or `INCONSISTENT_SIGNING_KEY`
  */
 export function sign(secretKey, msg) {
-  getPublicKey(secretKey);
+  const publicKey = getPublicKey(secretKey);
   checkBytes(msg, undefined, 'message');
   const rnd = randomBytes(RND_LEN);
+  let sig;
   try {
-    return ml_dsa65.sign(msg, secretKey, { context: EMPTY_CONTEXT, extraEntropy: rnd });
+    sig = ml_dsa65.sign(msg, secretKey, { context: EMPTY_CONTEXT, extraEntropy: rnd });
   } finally {
     rnd.fill(0);
   }
+  return checkOwnSignature(publicKey, msg, sig);
 }
 
 /**
  * Signs a message of any length with pure FIPS 204 `ML-DSA.Sign`, an empty
  * context string and the deterministic variant (`rnd = 0^32`). The same key
  * and message always give the same signature, byte-for-byte identical to the
- * Rust SDK's `sign_deterministic`; prefer `sign` in production.
+ * Rust SDK's `sign_deterministic`; prefer `sign` in production. The signature
+ * is verified under the key's public key before it is returned.
  * @param {Uint8Array} secretKey 4032-byte signing key
  * @param {Uint8Array} msg message of any length
  * @returns {Uint8Array} 3309-byte signature
  * @throws {MlDsaError} `INVALID_TYPE`, `INVALID_LENGTH` or `INCONSISTENT_SIGNING_KEY`
  */
 export function signDeterministic(secretKey, msg) {
-  getPublicKey(secretKey);
+  const publicKey = getPublicKey(secretKey);
   checkBytes(msg, undefined, 'message');
-  return ml_dsa65.sign(msg, secretKey, { context: EMPTY_CONTEXT, extraEntropy: false });
+  const sig = ml_dsa65.sign(msg, secretKey, { context: EMPTY_CONTEXT, extraEntropy: false });
+  return checkOwnSignature(publicKey, msg, sig);
+}
+
+/**
+ * Verifies a freshly made signature under the signing key's own public key
+ * before it is returned. `getPublicKey` cannot see a corrupted `t0` (or a
+ * fault during signing); such a key makes some signatures invalid, so this
+ * check turns a silently invalid signature into an error.
+ * @param {Uint8Array} publicKey
+ * @param {Uint8Array} msg
+ * @param {Uint8Array} sig
+ * @returns {Uint8Array} `sig`
+ * @throws {MlDsaError} `INCONSISTENT_SIGNING_KEY` if `sig` does not verify
+ */
+function checkOwnSignature(publicKey, msg, sig) {
+  if (!ml_dsa65.verify(sig, msg, publicKey, { context: EMPTY_CONTEXT })) {
+    throw inconsistentSigningKey(
+      'signature failed self-verification: the signing key is corrupted or signing faulted',
+    );
+  }
+  return sig;
 }
 
 /**
@@ -243,7 +268,8 @@ export function encodeVerifyInput(publicKey, sig, msg) {
 }
 
 /**
- * Splits precompile calldata back into its parts (copies, not views).
+ * Splits precompile calldata back into its parts. The parts are copies, also
+ * for a Node.js `Buffer` input, so later changes to `input` do not affect them.
  * @param {Uint8Array} input calldata, at least `MIN_INPUT_LEN` bytes
  * @returns {{ publicKey: Uint8Array, signature: Uint8Array, message: Uint8Array }}
  * @throws {MlDsaError} `INVALID_TYPE` or `INPUT_TOO_SHORT`
@@ -251,9 +277,9 @@ export function encodeVerifyInput(publicKey, sig, msg) {
 export function decodeVerifyInput(input) {
   checkInput(input);
   return {
-    publicKey: input.slice(0, PK_LEN),
-    signature: input.slice(PK_LEN, MIN_INPUT_LEN),
-    message: input.slice(MIN_INPUT_LEN),
+    publicKey: copyBytes(input.subarray(0, PK_LEN)),
+    signature: copyBytes(input.subarray(PK_LEN, MIN_INPUT_LEN)),
+    message: copyBytes(input.subarray(MIN_INPUT_LEN)),
   };
 }
 
@@ -410,6 +436,16 @@ function checkInput(input) {
       { min: MIN_INPUT_LEN, actual: input.length },
     );
   }
+}
+
+/**
+ * Returns a fresh `Uint8Array` copy. Unlike `Uint8Array#slice`, this also
+ * copies for a Node.js `Buffer`, whose `slice` returns a shared view.
+ * @param {Uint8Array} bytes
+ * @returns {Uint8Array}
+ */
+function copyBytes(bytes) {
+  return new Uint8Array(bytes);
 }
 
 /** Constant-time comparison of two equal-length byte arrays. */

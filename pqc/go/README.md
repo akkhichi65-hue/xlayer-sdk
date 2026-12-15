@@ -41,7 +41,7 @@ Each package exports the same shape (`mldsa` shown; differences are noted):
 |---|---|
 | `KeyFromSeed(seed []byte) (*SigningKey, error)` | deterministic key generation (`KeyGen_internal`) |
 | `Generate() (*SigningKey, error)` | random key from the OS CSPRNG |
-| `SigningKeyFromBytes(sk, pk []byte)` | import a signing key; ML-DSA needs the public key and checks it, SLH-DSA takes only `sk` and recomputes it |
+| `SigningKeyFromBytes(sk, pk []byte)` | import a signing key; ML-DSA needs the public key and checks it (recomputed public key and `tr = SHAKE256(pk, 64)`), SLH-DSA takes only `sk` and recomputes it |
 | `(*SigningKey).PublicKey() / Bytes()` | copy of the public key / the secret signing key |
 | `(*SigningKey).Sign(msg)` | **hedged** signature (fresh randomness, the FIPS default) |
 | `(*SigningKey).SignDeterministic(msg)` | deterministic signature, for tests and reproducible output |
@@ -49,6 +49,11 @@ Each package exports the same shape (`mldsa` shown; differences are noted):
 | `EncodeVerifyInput` / `DecodeVerifyInput` / `VerifyInput` | build, split and locally verify precompile calldata |
 | `DecodeOutput(out []byte) (bool, error)` | read the 32-byte result word |
 | `EstimateGas(msgLen int) uint64` | `mldsa` only; `slhdsa` has the flat `PrecompileGas` |
+
+ML-DSA `Sign` / `SignDeterministic` verify every signature under the key's public key before
+returning it: a corrupted key the import checks cannot see (for example in `t0`), or a fault
+during signing, gives an `ErrInvalidKey` error instead of a signature that fails on chain.
+`DecodeVerifyInput` returns slices that alias its input.
 
 `SigningKey.String()` prints only the public key. All failures are typed errors
 (`ErrInvalidLength`, `ErrInvalidKey`, `ErrInvalidOutput`); malformed signatures verify as
