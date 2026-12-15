@@ -61,6 +61,10 @@ against NIST ACVP, Wycheproof and vectors from the chain-side verifier.
 | SLH-DSA-SHA2-128s (FIPS 205) | `0x786c617965720000000000000000000000000101` | [`pqc/rust/slh-dsa`](./pqc/rust/slh-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/slh-dsa`) | [`pqc/go/slhdsa`](./pqc/go/slhdsa) |
 | ML-DSA-65 (FIPS 204) | `0x786c617965720000000000000000000000000100` | [`pqc/rust/ml-dsa`](./pqc/rust/ml-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/ml-dsa`) | [`pqc/go/mldsa`](./pqc/go/mldsa) |
 
+Both precompiles are available on **testnet** but not yet on **mainnet**, so
+every SDK above (Rust, JS and Go, SLH-DSA and ML-DSA) can only be used on
+testnet for now.
+
 Input format, gas and API are in each SDK's README. The workspace-level docs
 are [pqc/rust/README.md](./pqc/rust/README.md),
 [pqc/js/README.md](./pqc/js/README.md) and [pqc/go/README.md](./pqc/go/README.md).
