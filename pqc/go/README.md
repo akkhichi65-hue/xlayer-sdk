@@ -54,8 +54,8 @@ ML-DSA `Sign` / `SignDeterministic` verify every signature under the key's publi
 returning it: a corrupted key the import checks cannot see (for example in `t0`), or a fault
 during signing, gives an `ErrInvalidKey` error instead of a signature that fails on chain.
 Treat that error as a broken key: reload the key from its seed and do not retry, because a
-hedged retry may eventually succeed and hide the corruption. The check uses the public key
-parsed from its bytes, so it recomputes `tr` independently of the signing key.
+hedged retry may eventually succeed and hide the corruption. The check verifies against the
+public key bytes, so it recomputes `tr` independently of the signing key, like the precompile.
 `DecodeVerifyInput` returns slices that alias its input.
 
 `SigningKey.String()` prints only the public key. All failures are typed errors
