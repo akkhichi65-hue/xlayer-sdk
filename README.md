@@ -7,7 +7,7 @@ its own build, tests and README.
 | Feature | Directory | Languages |
 |---|---|---|
 | `XKO`-prefixed address conversion | [`address/`](./address) | JS, TS, Python, Go, Rust, Java |
-| Post-quantum signatures for the XLayer verifier precompiles | [`pqc/`](./pqc) | Rust, JS |
+| Post-quantum signatures for the XLayer verifier precompiles | [`pqc/`](./pqc) | Rust, JS, Go |
 
 ## Repository layout
 
@@ -24,9 +24,12 @@ xlayer-sdk/
 │   ├── rust/                #   Cargo workspace, one shared Cargo.lock
 │   │   ├── slh-dsa/         #     crate xlayer-slh-dsa: SLH-DSA-SHA2-128s (FIPS 205)
 │   │   └── ml-dsa/          #     crate xlayer-ml-dsa:  ML-DSA-65 (FIPS 204)
-│   └── js/                  #   npm package xlayer-pqc
-│       ├── slh-dsa/         #     entry point xlayer-pqc/slh-dsa
-│       └── ml-dsa/          #     entry point xlayer-pqc/ml-dsa
+│   ├── js/                  #   npm package xlayer-pqc
+│   │   ├── slh-dsa/         #     entry point xlayer-pqc/slh-dsa
+│   │   └── ml-dsa/          #     entry point xlayer-pqc/ml-dsa
+│   └── go/                  #   Go module gitlab.okg.com/github/xlayer-sdk/pqc/go
+│       ├── slhdsa/          #     package slhdsa: SLH-DSA-SHA2-128s (FIPS 205)
+│       └── mldsa/           #     package mldsa:  ML-DSA-65 (FIPS 204)
 ├── .okone-cicd/compile/     # CI build script: deploys address/java with Maven
 ├── build_java.sh            # Same as above, for running locally
 └── pom.xml                  # CI-only root POM for the Sonar scan; builds nothing
@@ -48,17 +51,19 @@ support and how the chain rejects raw transactions that carry `XKO` addresses.
 
 SDKs for the XLayer post-quantum signature verifier precompiles. Each SDK covers
 key generation, signing, local verification and precompile calldata encoding.
-Each SDK pins the exact signature library version the chain-side precompile
-uses, so its signatures and verification results match the chain byte-for-byte.
+The Rust SDKs pin the exact signature library version the chain-side precompile
+uses, so their signatures and verification results match the chain byte-for-byte.
+The Go SDK wraps Cloudflare CIRCL, a different implementation; its tests check it
+against NIST ACVP, Wycheproof and vectors from the chain-side verifier.
 
-| Scheme | Precompile address | Rust | JS |
-|---|---|---|---|
-| SLH-DSA-SHA2-128s (FIPS 205) | `0x786c617965720000000000000000000000000101` | [`pqc/rust/slh-dsa`](./pqc/rust/slh-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/slh-dsa`) |
-| ML-DSA-65 (FIPS 204) | `0x786c617965720000000000000000000000000100` | [`pqc/rust/ml-dsa`](./pqc/rust/ml-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/ml-dsa`) |
+| Scheme | Precompile address | Rust | JS | Go |
+|---|---|---|---|---|
+| SLH-DSA-SHA2-128s (FIPS 205) | `0x786c617965720000000000000000000000000101` | [`pqc/rust/slh-dsa`](./pqc/rust/slh-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/slh-dsa`) | [`pqc/go/slhdsa`](./pqc/go/slhdsa) |
+| ML-DSA-65 (FIPS 204) | `0x786c617965720000000000000000000000000100` | [`pqc/rust/ml-dsa`](./pqc/rust/ml-dsa) | [`pqc/js`](./pqc/js) (`xlayer-pqc/ml-dsa`) | [`pqc/go/mldsa`](./pqc/go/mldsa) |
 
 Input format, gas and API are in each SDK's README. The workspace-level docs
-are [pqc/rust/README.md](./pqc/rust/README.md) and
-[pqc/js/README.md](./pqc/js/README.md).
+are [pqc/rust/README.md](./pqc/rust/README.md),
+[pqc/js/README.md](./pqc/js/README.md) and [pqc/go/README.md](./pqc/go/README.md).
 
 ## Development
 
@@ -68,4 +73,5 @@ Run commands inside the SDK's own directory:
 |---|---|---|
 | PQC Rust | `pqc/rust` | `cargo test --workspace --release` (Rust 1.94+) |
 | PQC JS | `pqc/js` | `npm ci && npm test` (Node.js 20.19+) |
+| PQC Go | `pqc/go` | `go test ./... -count=1` (Go 1.22+) |
 | Address | `address/<lang>` | see `address/<lang>/README.md` |
