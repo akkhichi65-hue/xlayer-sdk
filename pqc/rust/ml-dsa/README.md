@@ -88,6 +88,8 @@ Security properties:
   public key before returning it. A key corrupted in a way the import checks
   cannot see (for example in `t0`), or a fault during signing, gives
   `Error::InconsistentSigningKey` instead of a signature that fails on chain.
+  Treat this error as a broken key: reload the key from its seed and do not
+  retry. A hedged retry may eventually succeed and hide the corruption.
 - Every bad input returns a typed `Error`; nothing panics on malformed input.
   Malformed signatures (bad hint encoding, norm violations) verify as `false`.
 - `#![forbid(unsafe_code)]` in this crate.

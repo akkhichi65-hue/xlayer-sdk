@@ -464,25 +464,3 @@ fn decode_output_word() {
         );
     }
 }
-
-#[test]
-fn signature_failing_self_verification_is_an_error() {
-    let f = fixture();
-    // TEST-ONLY corruption of t0, which the import checks cannot detect. With
-    // this key and message the deterministic signature would not verify.
-    let mut corrupted = *f.sk.to_bytes();
-    corrupted[1550] ^= 0x55;
-    // Import may or may not catch it; signing must never return a bad signature.
-    if let Ok(key) = SigningKey::from_bytes(&corrupted, &f.pk) {
-        assert_eq!(
-            key.sign_deterministic(&test_msg()).unwrap_err(),
-            Error::InconsistentSigningKey
-        );
-        for _ in 0..10 {
-            match key.sign(&test_msg()) {
-                Ok(sig) => assert!(verify(&f.pk, &test_msg(), &sig)),
-                Err(err) => assert_eq!(err, Error::InconsistentSigningKey),
-            }
-        }
-    }
-}

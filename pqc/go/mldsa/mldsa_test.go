@@ -423,3 +423,24 @@ func TestSignatureFailingSelfVerificationIsAnError(t *testing.T) {
 		}
 	}
 }
+
+func TestSelfVerificationIsIndependentOfThePrivateKeyTr(t *testing.T) {
+	seedKey, msg := fixtureKey(t)
+	imported, err := SigningKeyFromBytes(seedKey.Bytes(), seedKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]*SigningKey{"KeyFromSeed": seedKey, "SigningKeyFromBytes": imported} {
+		// TEST-ONLY: corrupt tr inside the in-memory private key after construction, which no
+		// import check can see. If the verification key shared the private key's tr (as CIRCL's
+		// own public key object does), the self-check would pass and return a bad signature.
+		sk := key.Bytes()
+		sk[trOffset] ^= 0x01
+		if err := key.private.UnmarshalBinary(sk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := key.SignDeterministic(msg); !errors.Is(err, ErrInvalidKey) {
+			t.Fatalf("%s: SignDeterministic got %v, want ErrInvalidKey", name, err)
+		}
+	}
+}

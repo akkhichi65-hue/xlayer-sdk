@@ -87,7 +87,12 @@ func KeyFromSeed(seed []byte) (*SigningKey, error) {
 	copy(fixed[:], seed)
 	public, private := mldsa65.NewKeyFromSeed(&fixed)
 	clear(fixed[:])
-	return &SigningKey{private: private, parsed: public, public: public.Bytes()}, nil
+	pk := public.Bytes()
+	parsed, err := parsePublic(pk)
+	if err != nil {
+		return nil, err
+	}
+	return &SigningKey{private: private, parsed: parsed, public: pk}, nil
 }
 
 // Generate creates a random key pair from the OS CSPRNG.
@@ -123,7 +128,11 @@ func SigningKeyFromBytes(sk, pk []byte) (*SigningKey, error) {
 	if !bytes.Equal(sk[trOffset:trOffset+trLen], shake256(pk, trLen)) {
 		return nil, fmt.Errorf("%w: signing key tr does not match the public key", ErrInvalidKey)
 	}
-	return &SigningKey{private: private, parsed: derived, public: append([]byte(nil), pk...)}, nil
+	parsed, err := parsePublic(pk)
+	if err != nil {
+		return nil, err
+	}
+	return &SigningKey{private: private, parsed: parsed, public: append([]byte(nil), pk...)}, nil
 }
 
 // PublicKey returns a copy of the 1952-byte public key.
@@ -157,6 +166,18 @@ func (k *SigningKey) sign(msg []byte, hedged bool) ([]byte, error) {
 		return nil, fmt.Errorf("%w: signature failed self-verification", ErrInvalidKey)
 	}
 	return sig, nil
+}
+
+// parsePublic parses pk into a verification key that shares nothing with the signing key.
+// CIRCL's NewKeyFromSeed and PrivateKey.Public return a public key whose tr and matrix A point
+// into the private key, so verifying with it would reuse the private key's tr. Parsing the
+// bytes recomputes tr = SHAKE256(pk, 64) and A from pk, which is what the precompile does.
+func parsePublic(pk []byte) (*mldsa65.PublicKey, error) {
+	p := new(mldsa65.PublicKey)
+	if err := p.UnmarshalBinary(pk); err != nil {
+		return nil, err
+	}
+	return p, nil
 }
 
 func shake256(data []byte, n int) []byte {

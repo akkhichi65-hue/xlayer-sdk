@@ -194,7 +194,9 @@ Security notes:
   key before returning it. A key corrupted in a way the check above cannot see
   (for example in `t0`), or a fault during signing, throws
   `INCONSISTENT_SIGNING_KEY` instead of returning a signature that fails on
-  chain. This adds one verification (a few ms) per signature.
+  chain. This adds one verification (a few ms) per signature. Treat the error
+  as a broken key: reload the key from its seed and do not retry, because a
+  hedged retry may eventually succeed and hide the corruption.
 - `decodeVerifyInput` returns copies, also for a Node.js `Buffer` input.
 - The SDK zeroes its own copies of seeds and randomness. JS cannot guarantee
   memory wiping; call `secretKey.fill(0)` when you no longer need a key.

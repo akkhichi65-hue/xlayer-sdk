@@ -467,6 +467,27 @@ mod tests {
     }
 
     #[test]
+    fn sign_rejects_signature_failing_self_verification() {
+        let seed: [u8; SEED_LEN] = core::array::from_fn(|i| i as u8);
+        let msg: [u8; 32] = core::array::from_fn(|i| 0xa0 + i as u8);
+        let (mut sk, pk) = keygen_from_seed(&seed);
+        // TEST-ONLY corruption of t0 (offset 1550), made in memory so that no
+        // import check can reject the key first. With this key and message the
+        // deterministic signature would not verify.
+        sk.sk[1550] ^= 0x55;
+        assert_eq!(
+            sk.sign_deterministic(&msg).unwrap_err(),
+            Error::InconsistentSigningKey
+        );
+        for _ in 0..10 {
+            match sk.sign(&msg) {
+                Ok(sig) => assert!(verify(&pk, &msg, &sig)),
+                Err(err) => assert_eq!(err, Error::InconsistentSigningKey),
+            }
+        }
+    }
+
+    #[test]
     fn signing_key_debug_hides_secret() {
         let seed: [u8; SEED_LEN] = core::array::from_fn(|i| i as u8);
         let (sk, pk) = keygen_from_seed(&seed);
