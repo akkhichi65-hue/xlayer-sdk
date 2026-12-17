@@ -13,6 +13,7 @@ import (
 	"fmt"
 
 	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
+	"github.com/cloudflare/circl/xof"
 )
 
 // Sizes of the ML-DSA-65 objects and of the precompile's input and output.
@@ -39,6 +40,12 @@ const (
 	GasPerWord uint64 = 6
 )
 
+// Layout of the signing key fields checked on import: tr = SHAKE256(pk, 64) follows rho and K.
+const (
+	trOffset = 64
+	trLen    = 64
+)
+
 // PrecompileAddressHex is the precompile address as a 0x-prefixed hex string.
 const PrecompileAddressHex = "0x786c617965720000000000000000000000000100"
 
@@ -51,7 +58,8 @@ var PrecompileAddress = [20]byte{
 var (
 	// ErrInvalidLength is returned (wrapped) when an input has the wrong length.
 	ErrInvalidLength = errors.New("invalid length")
-	// ErrInvalidKey is returned when a signing key does not match its public key.
+	// ErrInvalidKey is returned when a signing key does not match its public key, or when a
+	// signature made with it fails self-verification.
 	ErrInvalidKey = errors.New("invalid key")
 	// ErrInvalidOutput is returned when a 32-byte precompile result is neither 0 nor 1.
 	ErrInvalidOutput = errors.New("invalid precompile output")
@@ -92,7 +100,9 @@ func Generate() (*SigningKey, error) {
 }
 
 // SigningKeyFromBytes imports a 4032-byte signing key. An ML-DSA signing key does not contain
-// its public key, so the matching public key is required and is checked against the key.
+// its public key, so the matching public key is required. The public key recomputed from the
+// signing key must equal pk, and the signing key's tr field must equal SHAKE256(pk, 64).
+// Corruption these checks cannot see (for example of t0) is caught when signing: see Sign.
 func SigningKeyFromBytes(sk, pk []byte) (*SigningKey, error) {
 	if len(sk) != SKLen {
 		return nil, invalidLength("signing key", SKLen, len(sk))
@@ -107,6 +117,10 @@ func SigningKeyFromBytes(sk, pk []byte) (*SigningKey, error) {
 	derived, ok := private.Public().(*mldsa65.PublicKey)
 	if !ok || !bytes.Equal(derived.Bytes(), pk) {
 		return nil, fmt.Errorf("%w: signing key does not match the public key", ErrInvalidKey)
+	}
+	// The recomputed public key does not cover tr, which signing hashes into every signature.
+	if !bytes.Equal(sk[trOffset:trOffset+trLen], shake256(pk, trLen)) {
+		return nil, fmt.Errorf("%w: signing key tr does not match the public key", ErrInvalidKey)
 	}
 	return &SigningKey{private: private, public: append([]byte(nil), pk...)}, nil
 }
@@ -123,11 +137,14 @@ func (k *SigningKey) String() string {
 }
 
 // Sign signs msg (any length; a 32-byte digest is recommended) with pure ML-DSA.Sign and an
-// empty context. It is hedged: fresh randomness per signature, as FIPS 204 recommends.
+// empty context. It is hedged: fresh randomness per signature, as FIPS 204 recommends. Every
+// signature is verified under the key's public key before it is returned; one that does not
+// verify (a corrupted key or a fault during signing) is an ErrInvalidKey error.
 func (k *SigningKey) Sign(msg []byte) ([]byte, error) { return k.sign(msg, true) }
 
 // SignDeterministic is like Sign but with rnd = 0^32: the same key and message always give
-// the same signature. Use it for tests and reproducible output only.
+// the same signature. Use it for tests and reproducible output only. Like Sign, it verifies
+// the signature before returning it.
 func (k *SigningKey) SignDeterministic(msg []byte) ([]byte, error) { return k.sign(msg, false) }
 
 func (k *SigningKey) sign(msg []byte, hedged bool) ([]byte, error) {
@@ -135,7 +152,22 @@ func (k *SigningKey) sign(msg []byte, hedged bool) ([]byte, error) {
 	if err := mldsa65.SignTo(k.private, msg, nil, hedged, sig); err != nil {
 		return nil, err
 	}
+	// Verify from the public key bytes, as the precompile and the Rust / JS SDKs do: parsing
+	// recomputes tr = SHAKE256(pk, 64) and the matrix A. CIRCL's own public key object from
+	// NewKeyFromSeed / PrivateKey.Public points at the private key's tr and A, so verifying with
+	// it would reuse a corrupted tr instead of catching it.
+	if ok, err := Verify(k.public, msg, sig); err != nil || !ok {
+		return nil, fmt.Errorf("%w: signature failed self-verification", ErrInvalidKey)
+	}
 	return sig, nil
+}
+
+func shake256(data []byte, n int) []byte {
+	h := xof.SHAKE256.New()
+	_, _ = h.Write(data)
+	out := make([]byte, n)
+	_, _ = h.Read(out)
+	return out
 }
 
 // Verify is pure ML-DSA.Verify with an empty context, the same check the precompile performs.

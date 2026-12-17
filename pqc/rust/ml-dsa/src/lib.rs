@@ -126,11 +126,14 @@ pub fn generate() -> Result<(SigningKey, VerifyingKey), Error> {
 
 /// Signs a message of any length with pure FIPS 204 `ML-DSA.Sign`, an empty
 /// context string and the hedged variant (`rnd` drawn from the operating
-/// system CSPRNG). Signatures differ between calls but all verify.
+/// system CSPRNG). Signatures differ between calls but all verify. Every
+/// signature is verified under the key's public key before it is returned.
 ///
 /// # Errors
 /// [`Error::Rng`] if the operating system random number generator fails,
-/// [`Error::Signing`] if signing fails (practically never).
+/// [`Error::Signing`] if signing fails (practically never),
+/// [`Error::InconsistentSigningKey`] if the signature does not verify under
+/// the key's public key (a corrupted signing key or a fault during signing).
 pub fn sign(sk: &SigningKey, msg: &[u8]) -> Result<Signature, Error> {
     let mut rnd = Zeroizing::new([0u8; RND_LEN]);
     getrandom::fill(rnd.as_mut()).map_err(|_| Error::Rng)?;
@@ -140,9 +143,12 @@ pub fn sign(sk: &SigningKey, msg: &[u8]) -> Result<Signature, Error> {
 /// Signs a message of any length with pure FIPS 204 `ML-DSA.Sign`, an empty
 /// context string and the deterministic variant (`rnd = 0^32`). The same key
 /// and message always give the same signature; prefer [`sign`] in production.
+/// The signature is verified under the key's public key before it is returned.
 ///
 /// # Errors
-/// [`Error::Signing`] if signing fails (practically never).
+/// [`Error::Signing`] if signing fails (practically never),
+/// [`Error::InconsistentSigningKey`] if the signature does not verify under
+/// the key's public key.
 pub fn sign_deterministic(sk: &SigningKey, msg: &[u8]) -> Result<Signature, Error> {
     sign_internal(sk, msg, [0u8; RND_LEN])
 }
@@ -169,7 +175,13 @@ fn sign_internal(sk: &SigningKey, msg: &[u8], rnd: [u8; RND_LEN]) -> Result<Sign
     let mut sig = [0u8; SIG_LEN];
     ml_dsa_65::portable::sign_mut(&sk.sk, msg, CONTEXT, rnd, &mut sig)
         .map_err(|_| Error::Signing)?;
-    Ok(Signature(MLDSA65Signature::new(sig)))
+    let sig = Signature(MLDSA65Signature::new(sig));
+    // Import checks cannot see every corruption (e.g. of `t0`), and such a
+    // key makes some signatures invalid. Never return one: verify first.
+    if !verify(&sk.vk, msg, &sig) {
+        return Err(Error::InconsistentSigningKey);
+    }
+    Ok(sig)
 }
 
 fn invalid_length(what: &'static str, expected: usize, actual: usize) -> Error {
@@ -285,7 +297,7 @@ impl SigningKey {
     /// See [`sign`].
     ///
     /// # Errors
-    /// [`Error::Rng`] or [`Error::Signing`].
+    /// [`Error::Rng`], [`Error::Signing`] or [`Error::InconsistentSigningKey`].
     pub fn sign(&self, msg: &[u8]) -> Result<Signature, Error> {
         sign(self, msg)
     }
@@ -293,7 +305,7 @@ impl SigningKey {
     /// See [`sign_deterministic`].
     ///
     /// # Errors
-    /// [`Error::Signing`] if signing fails (practically never).
+    /// [`Error::Signing`] or [`Error::InconsistentSigningKey`].
     pub fn sign_deterministic(&self, msg: &[u8]) -> Result<Signature, Error> {
         sign_deterministic(self, msg)
     }
@@ -452,6 +464,27 @@ mod tests {
         assert_eq!(MLDSA65Signature::len(), SIG_LEN);
         assert_eq!(SEED_LEN, 32);
         assert_eq!(RND_LEN, 32);
+    }
+
+    #[test]
+    fn sign_rejects_signature_failing_self_verification() {
+        let seed: [u8; SEED_LEN] = core::array::from_fn(|i| i as u8);
+        let msg: [u8; 32] = core::array::from_fn(|i| 0xa0 + i as u8);
+        let (mut sk, pk) = keygen_from_seed(&seed);
+        // TEST-ONLY corruption of t0 (offset 1550), made in memory so that no
+        // import check can reject the key first. With this key and message the
+        // deterministic signature would not verify.
+        sk.sk[1550] ^= 0x55;
+        assert_eq!(
+            sk.sign_deterministic(&msg).unwrap_err(),
+            Error::InconsistentSigningKey
+        );
+        for _ in 0..10 {
+            match sk.sign(&msg) {
+                Ok(sig) => assert!(verify(&pk, &msg, &sig)),
+                Err(err) => assert_eq!(err, Error::InconsistentSigningKey),
+            }
+        }
     }
 
     #[test]

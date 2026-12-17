@@ -373,3 +373,74 @@ func TestWycheproofVerifyVectorsWithEmptyContext(t *testing.T) {
 		t.Fatalf("ran %d vectors, %d valid", ran, valid)
 	}
 }
+
+// fixtureKey is the TEST-ONLY key for seed 0x00..0x1f, the same fixture as the Rust and JS tests.
+func fixtureKey(t *testing.T) (*SigningKey, []byte) {
+	t.Helper()
+	seed := make([]byte, SeedLen)
+	msg := make([]byte, 32)
+	for i := range seed {
+		seed[i] = byte(i)
+		msg[i] = 0xa0 + byte(i)
+	}
+	return mustKey(t, seed), msg
+}
+
+func TestSigningKeyFromBytesRejectsCorruptedTr(t *testing.T) {
+	key, _ := fixtureKey(t)
+	for _, pos := range []int{trOffset, trOffset + trLen - 1} {
+		sk := key.Bytes()
+		sk[pos] ^= 0x01
+		if _, err := SigningKeyFromBytes(sk, key.PublicKey()); !errors.Is(err, ErrInvalidKey) {
+			t.Fatalf("tr flip at %d: got %v, want ErrInvalidKey", pos, err)
+		}
+	}
+}
+
+func TestSignatureFailingSelfVerificationIsAnError(t *testing.T) {
+	key, msg := fixtureKey(t)
+	// TEST-ONLY corruption of t0, which the import checks cannot detect. With this key and
+	// message the deterministic signature would not verify.
+	sk := key.Bytes()
+	sk[1550] ^= 0x55
+	corrupted, err := SigningKeyFromBytes(sk, key.PublicKey())
+	if err != nil {
+		t.Fatalf("import: %v", err)
+	}
+	if _, err := corrupted.SignDeterministic(msg); !errors.Is(err, ErrInvalidKey) {
+		t.Fatalf("SignDeterministic: got %v, want ErrInvalidKey", err)
+	}
+	for i := 0; i < 10; i++ {
+		sig, err := corrupted.Sign(msg)
+		if err != nil {
+			if !errors.Is(err, ErrInvalidKey) {
+				t.Fatalf("Sign: got %v, want ErrInvalidKey", err)
+			}
+			continue
+		}
+		if ok, _ := Verify(key.PublicKey(), msg, sig); !ok {
+			t.Fatal("Sign returned a signature that does not verify")
+		}
+	}
+}
+
+func TestSelfVerificationIsIndependentOfThePrivateKeyTr(t *testing.T) {
+	seedKey, msg := fixtureKey(t)
+	imported, err := SigningKeyFromBytes(seedKey.Bytes(), seedKey.PublicKey())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, key := range map[string]*SigningKey{"KeyFromSeed": seedKey, "SigningKeyFromBytes": imported} {
+		// TEST-ONLY: corrupt tr inside the in-memory private key after construction, which no
+		// import check can see. If the verification key shared the private key's tr (as CIRCL's
+		// own public key object does), the self-check would pass and return a bad signature.
+		sk := key.Bytes()
+		sk[trOffset] ^= 0x01
+		if err := key.private.UnmarshalBinary(sk); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := key.SignDeterministic(msg); !errors.Is(err, ErrInvalidKey) {
+			t.Fatalf("%s: SignDeterministic got %v, want ErrInvalidKey", name, err)
+		}
+	}
+}

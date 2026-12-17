@@ -459,3 +459,46 @@ describe('known-answer vectors', () => {
     assert.deepEqual([emptyCtx, withCtx, valid], [203, 7, 77]);
   });
 });
+
+describe('Node.js Buffer input and signature self-verification', () => {
+  test('signing with a Buffer key leaves the key unchanged', () => {
+    const key = Buffer.from(SK);
+    assert.deepEqual(Uint8Array.from(signDeterministic(key, testMsg())), SIG);
+    assert.ok(verify(PK, testMsg(), sign(key, testMsg())));
+    assert.deepEqual(Uint8Array.from(getPublicKey(key)), PK);
+    assert.ok(key.equals(Buffer.from(SK)));
+  });
+
+  test('decodeVerifyInput returns copies for Uint8Array and Buffer input', () => {
+    const calldata = encodeVerifyInput(PK, SIG, testMsg());
+    for (const input of [calldata.slice(), Buffer.from(calldata)]) {
+      const parts = decodeVerifyInput(input);
+      input.fill(0);
+      assert.deepEqual(parts.publicKey, PK);
+      assert.deepEqual(parts.signature, SIG);
+      assert.deepEqual(parts.message, testMsg());
+    }
+  });
+
+  test('a signature that fails self-verification is an error, never returned', () => {
+    // TEST-ONLY corruption of t0, which getPublicKey cannot detect. With this
+    // key and message the deterministic signature would not verify.
+    const corrupted = SK.slice();
+    corrupted[1550] ^= 0x55;
+    assert.deepEqual(getPublicKey(corrupted), PK);
+    assert.throws(
+      () => signDeterministic(corrupted, testMsg()),
+      mlDsaError(ErrorCode.INCONSISTENT_SIGNING_KEY),
+    );
+    for (let i = 0; i < 10; i++) {
+      let hedged;
+      try {
+        hedged = sign(corrupted, testMsg());
+      } catch (err) {
+        assert.ok(mlDsaError(ErrorCode.INCONSISTENT_SIGNING_KEY)(err));
+        continue;
+      }
+      assert.ok(verify(PK, testMsg(), hedged));
+    }
+  });
+});
