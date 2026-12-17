@@ -75,8 +75,17 @@ The context string is always empty and is not exposed. `VerifyingKey` and
 `Signature` support `from_bytes`, `from_hex` (optional `0x` prefix),
 `as_bytes` and `to_hex`. `SigningKey` supports `to_bytes` / `to_hex` and
 `from_bytes(sk, &pk)` / `from_hex(sk, &pk)`: an ML-DSA signing key does not
-contain its public key, so importing one needs the public key, and the key's
-`rho` and `tr = SHAKE256(pk)` fields must match it.
+contain its public key, so importing one needs the public key. Import accepts
+a key only if:
+
+1. its `rho` and `tr = SHAKE256(pk, 64)` fields match the public key;
+2. every `s1` / `s2` coefficient is in `[-eta, eta]`.
+
+Check 2 keeps `||c * s1||` within `beta`, which the signer's rejection sampling
+relies on: a key with out-of-range `s1` coefficients could still produce valid
+signatures, and those would leak `s1`. An in-range change to `s1`, `s2` or `t0`
+is not detected at import; it is caught when signing, because every signature
+is verified before it is returned (see below).
 
 Security properties:
 
@@ -92,6 +101,9 @@ Security properties:
   retry. A hedged retry may eventually succeed and hide the corruption.
 - Every bad input returns a typed `Error`; nothing panics on malformed input.
   Malformed signatures (bad hint encoding, norm violations) verify as `false`.
+- `SigningKey::from_bytes` / `from_hex` reject a signing key that does not
+  match its public key or has out-of-range `s1` / `s2` coefficients
+  (`Error::InconsistentSigningKey`); see the import checks above.
 - `#![forbid(unsafe_code)]` in this crate.
 - Never hardcode or commit seeds or signing keys. Store the 32-byte seed in a
   secret manager and restore the keypair with `keygen_from_seed`.
@@ -200,6 +212,9 @@ Tests cover:
   the SDK, the other 7 through the pinned backend.
 - Deterministic keygen and signing, hedged signing, and equivalence with
   upstream `libcrux-ml-dsa`.
+- Signing key import: rejection of keys with a mismatching `rho` / `tr` or an
+  out-of-range `s1` / `s2` coefficient; an in-range corruption of `s1` is
+  accepted at import and rejected when signing.
 - Tamper detection (message, signature, public key) and rejection of
   non-empty-context signatures.
 - Wrong-length errors, the calldata layout and the gas formula.

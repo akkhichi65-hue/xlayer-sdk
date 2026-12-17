@@ -185,9 +185,14 @@ Security notes:
 - An ML-DSA signing key does not contain its public key. `sign`,
   `signDeterministic` and `getPublicKey` recompute it from `rho`, `s1` and `s2`.
   They reject a malformed key, or one whose `rho` or `tr = SHAKE256(pk, 64)`
-  does not match, like the Rust SDK's `SigningKey::from_bytes`; noble alone
-  would sign with a bad key. The check costs about 1.5 ms per call (signing
-  itself is about 12 ms).
+  does not match; noble alone would sign with a bad key. The check costs
+  about 1.5 ms per call (signing itself is about 12 ms). The Rust SDK's
+  `SigningKey::from_bytes` rejects a mismatching `rho` / `tr` and
+  out-of-range `s1` / `s2` coefficients at import; an in-range corruption of
+  `s1` is caught when signing, since both SDKs verify every signature before
+  returning it. Neither SDK is guaranteed to detect a change that still yields
+  valid signatures, such as a change to `K` or an in-range change to `s2` or
+  `t0`.
 - Hedged signing is the default (FIPS 204 recommends it). Use
   `signDeterministic` for tests and reproducible output.
 - `sign` and `signDeterministic` verify every signature under the key's public

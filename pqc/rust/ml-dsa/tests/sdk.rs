@@ -308,6 +308,93 @@ fn signing_key_bytes_round_trip_and_consistency_check() {
     );
 }
 
+/// Offset of `s1` in the signing key (`rho(32) || K(32) || tr(64) || s1 || s2 || t0`).
+const S1_OFFSET: usize = 128;
+/// Offset of `s2`: `s1` is 5 polynomials of 256 4-bit coefficients.
+const S2_OFFSET: usize = S1_OFFSET + 5 * 128;
+
+/// Replaces the low 4-bit coefficient of `byte` with another in-range value.
+fn bump_low_coefficient(byte: u8) -> u8 {
+    (byte & 0xf0) | (((byte & 0x0f) + 1) % 9)
+}
+
+/// A named way to corrupt one signing key byte at a given offset.
+type Corruption = (&'static str, usize, fn(u8) -> u8);
+
+#[test]
+fn signing_key_import_rejects_out_of_range_coefficients() {
+    let f = fixture();
+    let bytes = f.sk.to_bytes();
+    let cases: [Corruption; 4] = [
+        ("s1 low nibble out of range", S1_OFFSET, |b| b | 0x0f),
+        ("s1 last high nibble out of range", S2_OFFSET - 1, |b| {
+            b | 0xf0
+        }),
+        ("s2 low nibble out of range", S2_OFFSET, |b| b | 0x0f),
+        ("s2 last byte out of range", S2_OFFSET + 6 * 128 - 1, |b| {
+            b | 0xf0
+        }),
+    ];
+    for (name, pos, corrupt) in cases {
+        let mut corrupted = *bytes;
+        corrupted[pos] = corrupt(corrupted[pos]);
+        assert_ne!(
+            corrupted[pos], bytes[pos],
+            "{name}: test must change the key"
+        );
+        assert_eq!(
+            SigningKey::from_bytes(&corrupted, &f.pk).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name}"
+        );
+        assert_eq!(
+            SigningKey::from_hex(&hex::encode(corrupted), &f.pk).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name} (hex)"
+        );
+    }
+}
+
+/// An in-range change to `s1` passes the import checks; signing catches it,
+/// because every signature is verified before it is returned.
+#[test]
+fn in_range_s1_corruption_is_caught_when_signing() {
+    let f = fixture();
+    let bytes = f.sk.to_bytes();
+    for (name, pos) in [
+        ("s1 first byte", S1_OFFSET),
+        ("s1 last byte", S2_OFFSET - 1),
+    ] {
+        let mut corrupted = *bytes;
+        corrupted[pos] = bump_low_coefficient(corrupted[pos]);
+        assert_ne!(
+            corrupted[pos], bytes[pos],
+            "{name}: test must change the key"
+        );
+        let sk = SigningKey::from_bytes(&corrupted, &f.pk).unwrap();
+        assert_eq!(
+            sk.sign_deterministic(&test_msg()).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name} (deterministic)"
+        );
+        assert_eq!(
+            sk.sign(&test_msg()).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name} (hedged)"
+        );
+    }
+}
+
+#[test]
+fn signing_key_import_accepts_every_generated_key() {
+    for _ in 0..16 {
+        let (sk, pk) = generate().unwrap();
+        let parsed = SigningKey::from_bytes(sk.to_bytes().as_ref(), &pk).unwrap();
+        let sig = parsed.sign(&test_msg()).unwrap();
+        assert!(verify(&pk, &test_msg(), &sig));
+    }
+}
+
 #[test]
 fn hex_round_trips() {
     let f = fixture();

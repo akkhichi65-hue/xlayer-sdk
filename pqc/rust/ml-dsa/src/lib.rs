@@ -68,6 +68,13 @@ const RHO_LEN: usize = 32;
 /// Offset and length of `tr = H(pk, 64)` inside the signing key.
 const TR_OFFSET: usize = 64;
 const TR_LEN: usize = 64;
+/// Offset of `s1` inside the signing key, right after `tr`.
+const S1_OFFSET: usize = TR_OFFSET + TR_LEN;
+/// Length of `s1 || s2`: `l + k = 5 + 6` polynomials of 256 coefficients,
+/// packed at 4 bits per coefficient.
+const S1_S2_LEN: usize = (5 + 6) * 256 / 2;
+/// `eta` of ML-DSA-65: every `s1` / `s2` coefficient lies in `[-eta, eta]`.
+const ETA: u8 = 4;
 
 /// The context string. The XLayer precompile only supports pure ML-DSA with
 /// an empty context, so it is never exposed.
@@ -176,12 +183,24 @@ fn sign_internal(sk: &SigningKey, msg: &[u8], rnd: [u8; RND_LEN]) -> Result<Sign
     ml_dsa_65::portable::sign_mut(&sk.sk, msg, CONTEXT, rnd, &mut sig)
         .map_err(|_| Error::Signing)?;
     let sig = Signature(MLDSA65Signature::new(sig));
-    // Import checks cannot see every corruption (e.g. of `t0`), and such a
+    // Import checks cannot see every corruption (e.g. an in-range change to
+    // `s1`, or to `t0`), and such a
     // key makes some signatures invalid. Never return one: verify first.
     if !verify(&sk.vk, msg, &sig) {
         return Err(Error::InconsistentSigningKey);
     }
     Ok(sig)
+}
+
+/// Returns `true` if every 4-bit `s1` / `s2` coefficient encodes a value in
+/// `[-eta, eta]`, i.e. is at most `2 * eta` (FIPS 204 `BitPack(s, eta, eta)`).
+/// Scans all bytes without an early exit.
+fn eta_coefficients_in_range(packed: &[u8]) -> bool {
+    let mut bad = 0u8;
+    for &b in packed {
+        bad |= u8::from((b & 0x0f) > 2 * ETA) | u8::from((b >> 4) > 2 * ETA);
+    }
+    bad == 0
 }
 
 fn invalid_length(what: &'static str, expected: usize, actual: usize) -> Error {
@@ -243,13 +262,23 @@ impl SigningKey {
     /// Parses a [`SK_LEN`]-byte FIPS 204 signing key belonging to `pk`.
     ///
     /// An ML-DSA signing key does not contain its public key, so the public
-    /// key must be supplied. The signing key's `rho` and `tr` fields must
-    /// match `pk` (`tr = SHAKE256(pk, 64)`). Prefer storing the 32-byte seed
+    /// key must be supplied. The key is accepted only if:
+    ///
+    /// 1. its `rho` and `tr` fields match `pk` (`tr = SHAKE256(pk, 64)`);
+    /// 2. every `s1` / `s2` coefficient is in `[-eta, eta]`.
+    ///
+    /// Check 2 keeps `||c * s1||` within `beta`, which the signer's rejection
+    /// sampling relies on; a key with out-of-range `s1` coefficients could
+    /// produce valid signatures that leak `s1`. An in-range change to `s1`,
+    /// `s2` or `t0` is not detected here: signing then returns
+    /// [`Error::InconsistentSigningKey`] because every signature is verified
+    /// before it is returned (see [`sign`]). Prefer storing the 32-byte seed
     /// and calling [`keygen_from_seed`] instead.
     ///
     /// # Errors
     /// [`Error::InvalidLength`] on a wrong length,
-    /// [`Error::InconsistentSigningKey`] if the key does not belong to `pk`.
+    /// [`Error::InconsistentSigningKey`] if the key does not belong to `pk`
+    /// or is malformed.
     pub fn from_bytes(bytes: &[u8], pk: &VerifyingKey) -> Result<Self, Error> {
         if bytes.len() != SK_LEN {
             return Err(invalid_length("signing key", SK_LEN, bytes.len()));
@@ -257,6 +286,9 @@ impl SigningKey {
         let pk_bytes = pk.as_bytes();
         let tr: [u8; TR_LEN] = libcrux_sha3::shake256(pk_bytes);
         if bytes[..RHO_LEN] != pk_bytes[..RHO_LEN] || bytes[TR_OFFSET..TR_OFFSET + TR_LEN] != tr {
+            return Err(Error::InconsistentSigningKey);
+        }
+        if !eta_coefficients_in_range(&bytes[S1_OFFSET..S1_OFFSET + S1_S2_LEN]) {
             return Err(Error::InconsistentSigningKey);
         }
         let mut sk = Box::new([0u8; SK_LEN]);
@@ -464,6 +496,15 @@ mod tests {
         assert_eq!(MLDSA65Signature::len(), SIG_LEN);
         assert_eq!(SEED_LEN, 32);
         assert_eq!(RND_LEN, 32);
+        assert_eq!(S1_OFFSET + S1_S2_LEN + 6 * 416, SK_LEN);
+    }
+
+    #[test]
+    fn eta_range_check() {
+        assert!(eta_coefficients_in_range(&[0x00, 0x88, 0x18, 0x81]));
+        assert!(!eta_coefficients_in_range(&[0x00, 0x09]));
+        assert!(!eta_coefficients_in_range(&[0x90, 0x00]));
+        assert!(!eta_coefficients_in_range(&[0xff]));
     }
 
     #[test]
