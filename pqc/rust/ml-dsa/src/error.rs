@@ -27,10 +27,10 @@ pub enum Error {
     /// A hex string contained non-hex characters or an odd number of digits.
     #[error("invalid hex encoding")]
     InvalidHex,
-    /// A serialized signing key that does not belong to the given public key
-    /// or is malformed: its `rho` or `tr = H(pk)` field does not match, an
-    /// `s1` / `s2` coefficient is out of range, or a test signature made with
-    /// it does not verify under the public key.
+    /// A signing key that does not belong to the given public key or is
+    /// malformed: on import, its `rho` or `tr = H(pk)` field does not match or
+    /// an `s1` / `s2` coefficient is out of range; on signing, a signature made
+    /// with it does not verify under the public key.
     #[error("invalid signing key: it does not match the public key")]
     InconsistentSigningKey,
     /// ML-DSA signing failed (rejection sampling did not finish within the

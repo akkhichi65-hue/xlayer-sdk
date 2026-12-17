@@ -322,18 +322,15 @@ fn bump_low_coefficient(byte: u8) -> u8 {
 type Corruption = (&'static str, usize, fn(u8) -> u8);
 
 #[test]
-fn signing_key_import_rejects_corrupted_secret_vectors() {
+fn signing_key_import_rejects_out_of_range_coefficients() {
     let f = fixture();
     let bytes = f.sk.to_bytes();
-    let cases: [Corruption; 5] = [
-        ("s1 first byte, in range", S1_OFFSET, bump_low_coefficient),
-        (
-            "s1 last byte, in range",
-            S2_OFFSET - 1,
-            bump_low_coefficient,
-        ),
-        ("s1 out of range", S1_OFFSET, |b| b | 0x0f),
-        ("s2 out of range", S2_OFFSET, |b| b | 0x0f),
+    let cases: [Corruption; 4] = [
+        ("s1 low nibble out of range", S1_OFFSET, |b| b | 0x0f),
+        ("s1 last high nibble out of range", S2_OFFSET - 1, |b| {
+            b | 0xf0
+        }),
+        ("s2 low nibble out of range", S2_OFFSET, |b| b | 0x0f),
         ("s2 last byte out of range", S2_OFFSET + 6 * 128 - 1, |b| {
             b | 0xf0
         }),
@@ -354,6 +351,36 @@ fn signing_key_import_rejects_corrupted_secret_vectors() {
             SigningKey::from_hex(&hex::encode(corrupted), &f.pk).unwrap_err(),
             Error::InconsistentSigningKey,
             "{name} (hex)"
+        );
+    }
+}
+
+/// An in-range change to `s1` passes the import checks; signing catches it,
+/// because every signature is verified before it is returned.
+#[test]
+fn in_range_s1_corruption_is_caught_when_signing() {
+    let f = fixture();
+    let bytes = f.sk.to_bytes();
+    for (name, pos) in [
+        ("s1 first byte", S1_OFFSET),
+        ("s1 last byte", S2_OFFSET - 1),
+    ] {
+        let mut corrupted = *bytes;
+        corrupted[pos] = bump_low_coefficient(corrupted[pos]);
+        assert_ne!(
+            corrupted[pos], bytes[pos],
+            "{name}: test must change the key"
+        );
+        let sk = SigningKey::from_bytes(&corrupted, &f.pk).unwrap();
+        assert_eq!(
+            sk.sign_deterministic(&test_msg()).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name} (deterministic)"
+        );
+        assert_eq!(
+            sk.sign(&test_msg()).unwrap_err(),
+            Error::InconsistentSigningKey,
+            "{name} (hedged)"
         );
     }
 }

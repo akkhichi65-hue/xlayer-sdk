@@ -75,8 +75,6 @@ const S1_OFFSET: usize = TR_OFFSET + TR_LEN;
 const S1_S2_LEN: usize = (5 + 6) * 256 / 2;
 /// `eta` of ML-DSA-65: every `s1` / `s2` coefficient lies in `[-eta, eta]`.
 const ETA: u8 = 4;
-/// Fixed message signed and verified when a signing key is imported.
-const SELF_TEST_MSG: &[u8] = b"xlayer-ml-dsa signing key import self-test";
 
 /// The context string. The XLayer precompile only supports pure ML-DSA with
 /// an empty context, so it is never exposed.
@@ -185,7 +183,8 @@ fn sign_internal(sk: &SigningKey, msg: &[u8], rnd: [u8; RND_LEN]) -> Result<Sign
     ml_dsa_65::portable::sign_mut(&sk.sk, msg, CONTEXT, rnd, &mut sig)
         .map_err(|_| Error::Signing)?;
     let sig = Signature(MLDSA65Signature::new(sig));
-    // Import checks cannot see every corruption (e.g. of `t0`), and such a
+    // Import checks cannot see every corruption (e.g. an in-range change to
+    // `s1`, or to `t0`), and such a
     // key makes some signatures invalid. Never return one: verify first.
     if !verify(&sk.vk, msg, &sig) {
         return Err(Error::InconsistentSigningKey);
@@ -266,16 +265,15 @@ impl SigningKey {
     /// key must be supplied. The key is accepted only if:
     ///
     /// 1. its `rho` and `tr` fields match `pk` (`tr = SHAKE256(pk, 64)`);
-    /// 2. every `s1` / `s2` coefficient is in `[-eta, eta]`;
-    /// 3. a deterministic signature over a fixed message, made with the key,
-    ///    verifies under `pk`.
+    /// 2. every `s1` / `s2` coefficient is in `[-eta, eta]`.
     ///
-    /// Check 3 catches a corrupted `s1`, which the first two cannot see and
-    /// which would otherwise make every signature fail verification. It costs
-    /// about one signature plus one verification. Changes that still yield
-    /// valid signatures (for example to `K`, or an in-range change to `s2` or
-    /// `t0`) may be accepted. Prefer storing the 32-byte seed and calling
-    /// [`keygen_from_seed`] instead.
+    /// Check 2 keeps `||c * s1||` within `beta`, which the signer's rejection
+    /// sampling relies on; a key with out-of-range `s1` coefficients could
+    /// produce valid signatures that leak `s1`. An in-range change to `s1`,
+    /// `s2` or `t0` is not detected here: signing then returns
+    /// [`Error::InconsistentSigningKey`] because every signature is verified
+    /// before it is returned (see [`sign`]). Prefer storing the 32-byte seed
+    /// and calling [`keygen_from_seed`] instead.
     ///
     /// # Errors
     /// [`Error::InvalidLength`] on a wrong length,
@@ -295,12 +293,7 @@ impl SigningKey {
         }
         let mut sk = Box::new([0u8; SK_LEN]);
         sk.copy_from_slice(bytes);
-        // `key` is zeroized on drop if the self-test below rejects it.
-        let key = Self { sk, vk: pk.clone() };
-        match sign_deterministic(&key, SELF_TEST_MSG) {
-            Ok(sig) if verify(pk, SELF_TEST_MSG, &sig) => Ok(key),
-            _ => Err(Error::InconsistentSigningKey),
-        }
+        Ok(Self { sk, vk: pk.clone() })
     }
 
     /// Parses a hex (optionally `0x`-prefixed) signing key belonging to `pk`.

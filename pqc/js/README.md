@@ -187,11 +187,12 @@ Security notes:
   They reject a malformed key, or one whose `rho` or `tr = SHAKE256(pk, 64)`
   does not match; noble alone would sign with a bad key. The check costs
   about 1.5 ms per call (signing itself is about 12 ms). The Rust SDK's
-  `SigningKey::from_bytes` rejects the same kinds of bad key (mismatching
-  `rho` / `tr`, out-of-range `s1` / `s2` coefficients, a corrupted `s1`) with
-  range checks and a sign-then-verify self-test. Neither SDK is guaranteed to
-  detect a change that still yields valid signatures, such as a change to `K`
-  or an in-range change to `s2` or `t0`.
+  `SigningKey::from_bytes` rejects a mismatching `rho` / `tr` and
+  out-of-range `s1` / `s2` coefficients at import; an in-range corruption of
+  `s1` is caught when signing, since both SDKs verify every signature before
+  returning it. Neither SDK is guaranteed to detect a change that still yields
+  valid signatures, such as a change to `K` or an in-range change to `s2` or
+  `t0`.
 - Hedged signing is the default (FIPS 204 recommends it). Use
   `signDeterministic` for tests and reproducible output.
 - `sign` and `signDeterministic` verify every signature under the key's public
