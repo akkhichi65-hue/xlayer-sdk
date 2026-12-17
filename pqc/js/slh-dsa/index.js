@@ -130,7 +130,8 @@ export function generate() {
 
 /**
  * Returns the public key of a signing key, after checking that the embedded
- * public key matches the one derived from the seeds.
+ * public key matches the one derived from the seeds. The result is a copy that
+ * does not share memory with `secretKey`.
  *
  * @param {Uint8Array} secretKey 64-byte signing key
  * @returns {Uint8Array} 32-byte public key
@@ -138,7 +139,7 @@ export function generate() {
  */
 export function getPublicKey(secretKey) {
   checkSigningKey(secretKey);
-  return secretKey.slice(SEED_LEN - N);
+  return copyBytes(secretKey.subarray(SEED_LEN - N));
 }
 
 /**
@@ -222,7 +223,8 @@ export function encodeVerifyInput(publicKey, msg, sig) {
 }
 
 /**
- * Splits precompile calldata back into its parts (copies, not views).
+ * Splits precompile calldata back into its parts. The parts are copies, also
+ * for a Node.js `Buffer` input, so later changes to `input` do not affect them.
  *
  * @param {Uint8Array} input 7920-byte calldata
  * @returns {{ publicKey: Uint8Array, message: Uint8Array, signature: Uint8Array }}
@@ -231,9 +233,9 @@ export function encodeVerifyInput(publicKey, msg, sig) {
 export function decodeVerifyInput(input) {
   checkBytes(input, INPUT_LEN, 'precompile input');
   return {
-    publicKey: input.slice(0, PK_LEN),
-    message: input.slice(PK_LEN, PK_LEN + MSG_LEN),
-    signature: input.slice(PK_LEN + MSG_LEN),
+    publicKey: copyBytes(input.subarray(0, PK_LEN)),
+    message: copyBytes(input.subarray(PK_LEN, PK_LEN + MSG_LEN)),
+    signature: copyBytes(input.subarray(PK_LEN + MSG_LEN)),
   };
 }
 
@@ -376,7 +378,9 @@ function checkBytes(value, len, what) {
  */
 function checkSigningKey(secretKey) {
   checkBytes(secretKey, SK_LEN, 'signing key');
-  const seed = secretKey.slice(0, SEED_LEN);
+  // Copy explicitly: for a Node.js `Buffer`, `slice` returns a view, and
+  // zeroing it below would wipe the caller's signing key.
+  const seed = copyBytes(secretKey.subarray(0, SEED_LEN));
   let derived;
   try {
     derived = slh_dsa_sha2_128s.keygen(seed);
@@ -391,6 +395,16 @@ function checkSigningKey(secretKey) {
       'invalid signing key: embedded public key does not match its seeds',
     );
   }
+}
+
+/**
+ * Returns a fresh `Uint8Array` copy. Unlike `Uint8Array#slice`, this also
+ * copies for a Node.js `Buffer`, whose `slice` returns a shared view.
+ * @param {Uint8Array} bytes
+ * @returns {Uint8Array}
+ */
+function copyBytes(bytes) {
+  return new Uint8Array(bytes);
 }
 
 /** Constant-time comparison of two equal-length byte arrays. */

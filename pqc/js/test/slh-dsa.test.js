@@ -300,3 +300,51 @@ describe('precompile', () => {
     assertSdkError(() => encodeOutput(1), ErrorCode.INVALID_TYPE);
   });
 });
+
+describe('Node.js Buffer and typed-array views', () => {
+  test('signing with a Buffer key works and leaves the key unchanged', () => {
+    const key = Buffer.from(sk);
+    const msg = Buffer.from(testMsg());
+    assert.ok(verify(pk, testMsg(), sign(key, msg)));
+    assert.deepEqual(Uint8Array.from(signDeterministic(key, msg)), sig);
+    assert.deepEqual(getPublicKey(key), pk);
+    assert.ok(key.equals(Buffer.from(sk)));
+    assert.ok(msg.equals(Buffer.from(testMsg())));
+  });
+
+  test('a rejected Buffer key is left unchanged', () => {
+    const bad = Buffer.from(flip(sk, SK_LEN - 1));
+    const before = Buffer.from(bad);
+    assertSdkError(() => sign(bad, testMsg()), ErrorCode.INCONSISTENT_SIGNING_KEY);
+    assertSdkError(() => signDeterministic(bad, testMsg()), ErrorCode.INCONSISTENT_SIGNING_KEY);
+    assertSdkError(() => getPublicKey(bad), ErrorCode.INCONSISTENT_SIGNING_KEY);
+    assert.ok(bad.equals(before));
+  });
+
+  test('a key that is a view into a larger buffer is left unchanged', () => {
+    const backing = new Uint8Array(SK_LEN + 16).fill(0xee);
+    backing.set(sk, 8);
+    const snapshot = backing.slice();
+    assert.deepEqual(getPublicKey(backing.subarray(8, 8 + SK_LEN)), pk);
+    assert.deepEqual(backing, snapshot);
+  });
+
+  test('getPublicKey returns a copy, not a view of the signing key', () => {
+    for (const key of [sk.slice(), Buffer.from(sk)]) {
+      const publicKey = getPublicKey(key);
+      key.fill(0);
+      assert.deepEqual(publicKey, pk);
+    }
+  });
+
+  test('decodeVerifyInput returns copies for Uint8Array and Buffer input', () => {
+    const calldata = encodeVerifyInput(pk, testMsg(), sig);
+    for (const input of [calldata.slice(), Buffer.from(calldata)]) {
+      const parts = decodeVerifyInput(input);
+      input.fill(0);
+      assert.deepEqual(parts.publicKey, pk);
+      assert.deepEqual(parts.message, testMsg());
+      assert.deepEqual(parts.signature, sig);
+    }
+  });
+});
