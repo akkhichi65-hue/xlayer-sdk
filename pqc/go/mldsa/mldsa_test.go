@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/cloudflare/circl/sign/mldsa/mldsa65"
 )
 
 // The NIST ACVP and Wycheproof vectors are shared with the Rust SDK, which owns them.
@@ -393,6 +395,67 @@ func TestSigningKeyFromBytesRejectsCorruptedTr(t *testing.T) {
 		sk[pos] ^= 0x01
 		if _, err := SigningKeyFromBytes(sk, key.PublicKey()); !errors.Is(err, ErrInvalidKey) {
 			t.Fatalf("tr flip at %d: got %v, want ErrInvalidKey", pos, err)
+		}
+	}
+}
+
+func TestEtaCoefficientsInRange(t *testing.T) {
+	if !etaCoefficientsInRange([]byte{0x00, 0x88, 0x18, 0x81}) {
+		t.Error("in-range coefficients rejected")
+	}
+	for _, packed := range [][]byte{{0x00, 0x09}, {0x90, 0x00}, {0xff}} {
+		if etaCoefficientsInRange(packed) {
+			t.Errorf("%x: out-of-range coefficient accepted", packed)
+		}
+	}
+	if s1Offset+s1s2Len+6*416 != SKLen {
+		t.Fatal("s1 / s2 layout does not match the signing key length")
+	}
+}
+
+// selfConsistentKey returns sk with byte pos set to b, together with the public key recomputed
+// from it and the matching tr: a key that passes the public key and tr checks.
+func selfConsistentKey(t *testing.T, sk []byte, pos int, b byte) (badSK, badPK []byte) {
+	t.Helper()
+	badSK = append([]byte(nil), sk...)
+	badSK[pos] = b
+	var private mldsa65.PrivateKey
+	if err := private.UnmarshalBinary(badSK); err != nil {
+		t.Fatal(err)
+	}
+	badPK = private.Public().(*mldsa65.PublicKey).Bytes()
+	copy(badSK[trOffset:trOffset+trLen], shake256(badPK, trLen))
+	return badSK, badPK
+}
+
+func TestSigningKeyFromBytesRejectsOutOfRangeCoefficients(t *testing.T) {
+	key, _ := fixtureKey(t)
+	sk := key.Bytes()
+	s2Offset := s1Offset + 5*128
+	cases := []struct {
+		name string
+		pos  int
+		set  func(byte) byte
+	}{
+		{"s1 first low nibble", s1Offset, func(b byte) byte { return b | 0x0f }},
+		{"s1 last high nibble", s2Offset - 1, func(b byte) byte { return b | 0xf0 }},
+		{"s2 first low nibble", s2Offset, func(b byte) byte { return b | 0x0f }},
+		{"s2 last high nibble", s1Offset + s1s2Len - 1, func(b byte) byte { return b | 0xf0 }},
+	}
+	for _, c := range cases {
+		b := c.set(sk[c.pos])
+		if b == sk[c.pos] {
+			t.Fatalf("%s: test must change the key", c.name)
+		}
+		// Even a self-consistent key (public key and tr recomputed) must be rejected.
+		badSK, badPK := selfConsistentKey(t, sk, c.pos, b)
+		if _, err := SigningKeyFromBytes(badSK, badPK); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("%s (self-consistent): err = %v, want ErrInvalidKey", c.name, err)
+		}
+		bad := append([]byte(nil), sk...)
+		bad[c.pos] = b
+		if _, err := SigningKeyFromBytes(bad, key.PublicKey()); !errors.Is(err, ErrInvalidKey) {
+			t.Errorf("%s: err = %v, want ErrInvalidKey", c.name, err)
 		}
 	}
 }

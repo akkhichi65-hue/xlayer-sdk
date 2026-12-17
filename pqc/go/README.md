@@ -41,7 +41,7 @@ Each package exports the same shape (`mldsa` shown; differences are noted):
 |---|---|
 | `KeyFromSeed(seed []byte) (*SigningKey, error)` | deterministic key generation (`KeyGen_internal`) |
 | `Generate() (*SigningKey, error)` | random key from the OS CSPRNG |
-| `SigningKeyFromBytes(sk, pk []byte)` | import a signing key; ML-DSA needs the public key and checks it (recomputed public key and `tr = SHAKE256(pk, 64)`), SLH-DSA takes only `sk` and recomputes it |
+| `SigningKeyFromBytes(sk, pk []byte)` | import a signing key; ML-DSA needs the public key and checks it (`s1` / `s2` coefficients in `[-eta, eta]`, recomputed public key and `tr = SHAKE256(pk, 64)`), SLH-DSA takes only `sk` and recomputes it |
 | `(*SigningKey).PublicKey() / Bytes()` | copy of the public key / the secret signing key |
 | `(*SigningKey).Sign(msg)` | **hedged** signature (fresh randomness, the FIPS default) |
 | `(*SigningKey).SignDeterministic(msg)` | deterministic signature, for tests and reproducible output |
@@ -110,6 +110,8 @@ Tests cover:
 - NIST ACVP SLH-DSA-SHA2-128s keyGen (10 vectors, `slhdsa/acvp_keygen_vectors_test.go`) and
   vectors produced by the chain-side precompile's own verifier (`slh-dsa 0.2.0-rc.5`), which
   check both seeded public keys and signature verification.
+- ML-DSA key import rejects out-of-range `s1` / `s2` coefficients, also for a self-consistent
+  key whose public key and `tr` were recomputed from them.
 - Deterministic and hedged signing, tamper detection, key import and export, wrong-length
   errors, the calldata layout, `EstimateGas` and `DecodeOutput`.
 

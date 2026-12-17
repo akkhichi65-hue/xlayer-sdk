@@ -40,10 +40,15 @@ const (
 	GasPerWord uint64 = 6
 )
 
-// Layout of the signing key fields checked on import: tr = SHAKE256(pk, 64) follows rho and K.
+// Layout of the signing key fields checked on import: tr = SHAKE256(pk, 64) follows rho and K,
+// then s1 (l = 5) and s2 (k = 6) polynomials of 256 coefficients packed at 4 bits each.
 const (
 	trOffset = 64
 	trLen    = 64
+	s1Offset = trOffset + trLen
+	s1s2Len  = (5 + 6) * 256 / 2
+	// eta of ML-DSA-65: every s1 / s2 coefficient lies in [-eta, eta], packed as eta - c.
+	eta = 4
 )
 
 // PrecompileAddressHex is the precompile address as a 0x-prefixed hex string.
@@ -100,15 +105,26 @@ func Generate() (*SigningKey, error) {
 }
 
 // SigningKeyFromBytes imports a 4032-byte signing key. An ML-DSA signing key does not contain
-// its public key, so the matching public key is required. The public key recomputed from the
-// signing key must equal pk, and the signing key's tr field must equal SHAKE256(pk, 64).
-// Corruption these checks cannot see (for example of t0) is caught when signing: see Sign.
+// its public key, so the matching public key is required. The key is accepted only if:
+//
+//  1. every s1 / s2 coefficient is in [-eta, eta] (FIPS 204 skDecode);
+//  2. the public key recomputed from the signing key equals pk;
+//  3. the signing key's tr field equals SHAKE256(pk, 64).
+//
+// CIRCL does not range-check s1 / s2 when unpacking. Check 1 keeps ||c * s1|| within beta,
+// which rejection sampling relies on: a self-consistent key with out-of-range s1 coefficients
+// passes checks 2 and 3 and can produce valid signatures that leak s1. The Rust and JS SDKs
+// reject such keys too. Corruption these checks cannot see (for example of t0) is caught when
+// signing: see Sign.
 func SigningKeyFromBytes(sk, pk []byte) (*SigningKey, error) {
 	if len(sk) != SKLen {
 		return nil, invalidLength("signing key", SKLen, len(sk))
 	}
 	if len(pk) != PKLen {
 		return nil, invalidLength("public key", PKLen, len(pk))
+	}
+	if !etaCoefficientsInRange(sk[s1Offset : s1Offset+s1s2Len]) {
+		return nil, fmt.Errorf("%w: signing key s1 / s2 coefficient out of range", ErrInvalidKey)
 	}
 	private := new(mldsa65.PrivateKey)
 	if err := private.UnmarshalBinary(sk); err != nil {
@@ -160,6 +176,21 @@ func (k *SigningKey) sign(msg []byte, hedged bool) ([]byte, error) {
 		return nil, fmt.Errorf("%w: signature failed self-verification", ErrInvalidKey)
 	}
 	return sig, nil
+}
+
+// etaCoefficientsInRange reports whether every packed 4-bit s1 / s2 coefficient encodes a value
+// in [-eta, eta], i.e. is at most 2*eta. It scans all bytes without an early exit.
+func etaCoefficientsInRange(packed []byte) bool {
+	var bad byte
+	for _, b := range packed {
+		if b&0x0f > 2*eta {
+			bad |= 1
+		}
+		if b>>4 > 2*eta {
+			bad |= 1
+		}
+	}
+	return bad == 0
 }
 
 func shake256(data []byte, n int) []byte {
