@@ -8,6 +8,11 @@ XLayer supports both normal evm address, and `XKO` prefixed address (case insens
 - xko70586beeb7b7aa2e7966df9c8493c6cbfd75c625 (XKO prefix lower case)
 - Xko70586beeb7b7aa2e7966df9c8493c6cbfd75c625 (mixed upper & lower case)
 
+For address `0xfe50defefd42d9261aad1133e2151db378eaf1b3`, valid forms include:
+- `XKOfe50defefd42d9261aad1133e2151db378eaf1b3`
+- `xkofe50defefd42d9261aad1133e2151db378eaf1b3`
+- `Xkofe50defefd42d9261aad1133e2151db378eaf1b3`
+
 below are invalid address
 - XKO0x70586BeEB7b7Aa2e7966DF9c8493C6CbFd75C625
 
