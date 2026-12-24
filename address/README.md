@@ -18,6 +18,11 @@ For address `0xc2889b6cb65bbd4ad75e6c628cb2866aac5cd1b0`, valid forms include:
 - `xkoc2889b6cb65bbd4ad75e6c628cb2866aac5cd1b0`
 - `Xkoc2889b6cb65bbd4ad75e6c628cb2866aac5cd1b0`
 
+For address `0x4d0690ed7014996cbc4cfe6afe0d24f565e119f2`, valid forms include:
+- `XKO4d0690Ed7014996cBC4cFe6AFE0D24f565e119f2`
+- `xko4d0690ed7014996cbc4cfe6afe0d24f565e119f2`
+- `Xko4d0690ed7014996cbc4cfe6afe0d24f565e119f2`
+
 below are invalid address
 - XKO0x70586BeEB7b7Aa2e7966DF9c8493C6CbFd75C625
 
